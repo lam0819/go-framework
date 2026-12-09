@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -35,6 +37,33 @@ func (u *Upload) Open() (*os.File, error) {
 // until the request completes.
 func (u *Upload) Path() string {
 	return u.path
+}
+
+// BytesWithLimit reads the uploaded file into memory, up to limit bytes. It
+// returns [storage.ErrTooLarge] when the file is larger than limit or grows
+// past it while being read, matching [storage.Disk.GetWithLimit]. Prefer it
+// over io.ReadAll(upload.Open()) so an untrusted upload can't be read into
+// memory without a bound.
+func (u *Upload) BytesWithLimit(limit int64) ([]byte, error) {
+	if u.Size > limit {
+		return nil, fmt.Errorf("%w: %s is %d bytes, over the limit of %d", storage.ErrTooLarge, u.Name, u.Size, limit)
+	}
+
+	file, err := u.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	contents, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(contents)) > limit {
+		return nil, fmt.Errorf("%w: %s grew past the limit of %d bytes", storage.ErrTooLarge, u.Name, limit)
+	}
+
+	return contents, nil
 }
 
 // ContentType detects and returns the file's MIME type (such as "image/png")
